@@ -1,0 +1,203 @@
+{% extends 'base.html' %}
+{% block title %}工单详情 - {{ order.order_no }}{% endblock %}
+{% block content %}
+<div class="card">
+    <h2 class="card-title">
+        📋 工单详情
+        <span class="badge badge-{{ order.status }}" style="margin-left: 10px; font-size: 0.9rem;">
+            {% for value, label in [('pending', '待分配'), ('assigned', '已派单'), ('in_progress', '处理中'), ('completed', '已完成'), ('cancelled', '已取消')] %}
+            {% if value == order.status %}{{ label }}{% endif %}
+            {% endfor %}
+        </span>
+        <span class="badge badge-{{ order.urgency }}" style="margin-left: 10px; font-size: 0.9rem;">
+            {% for value, label in [('low', '低'), ('medium', '中'), ('high', '高'), ('urgent', '紧急')] %}
+            {% if value == order.urgency %}{{ label }}危{% endif %}
+            {% endfor %}
+        </span>
+    </h2>
+    <div class="detail-grid">
+        <div class="detail-item">
+            <span class="detail-label">工单号：</span>
+            <span class="detail-value"><strong>{{ order.order_no }}</strong></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">地址：</span>
+            <span class="detail-value">{{ order.building }}栋{{ order.room_number }}室</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">联系人：</span>
+            <span class="detail-value">{{ order.contact_name }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">联系电话：</span>
+            <span class="detail-value">{{ order.contact_phone }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">报修类型：</span>
+            <span class="detail-value">{{ order.repair_type }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">创建时间：</span>
+            <span class="detail-value">{{ order.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">希望上门时间：</span>
+            <span class="detail-value"><strong>{{ order.preferred_time.strftime('%Y-%m-%d %H:%M') }}</strong></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">创建人：</span>
+            <span class="detail-value">{{ order.creator.name if order.creator else '未知' }}</span>
+        </div>
+        {% if order.technician %}
+        <div class="detail-item">
+            <span class="detail-label">维修师傅：</span>
+            <span class="detail-value">{{ order.technician.name }} ({{ order.technician.phone }})</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">派单时间：</span>
+            <span class="detail-value">{{ order.assigned_at.strftime('%Y-%m-%d %H:%M:%S') if order.assigned_at else '-' }}</span>
+        </div>
+        {% endif %}
+        {% if order.completed_at %}
+        <div class="detail-item">
+            <span class="detail-label">完成时间：</span>
+            <span class="detail-value">{{ order.completed_at.strftime('%Y-%m-%d %H:%M:%S') }}</span>
+        </div>
+        {% endif %}
+    </div>
+    <div class="detail-item" style="margin-top: 20px;">
+        <span class="detail-label">问题描述：</span>
+    </div>
+    <div style="background: #f8f9fa; padding: 15px; border-radius: 6px; margin: 10px 0 20px 0;">
+        {{ order.description }}
+    </div>
+    {% if order.completion_note %}
+    <div class="detail-item" style="margin-top: 20px;">
+        <span class="detail-label">完成备注：</span>
+    </div>
+    <div style="background: #d4edda; padding: 15px; border-radius: 6px; margin: 10px 0 20px 0;">
+        {{ order.completion_note }}
+    </div>
+    {% endif %}
+    {% if session.get('user_role') == 'technician' and order.assigned_to == session.get('user_id') and order.status in ['assigned', 'in_progress'] %}
+    <div class="status-buttons">
+        {% if order.status == 'assigned' %}
+        <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;">
+            <input type="hidden" name="status" value="in_progress">
+            <button type="submit" class="btn btn-warning">开始处理</button>
+        </form>
+        {% endif %}
+        {% if order.status == 'in_progress' %}
+        <button type="button" class="btn btn-success" onclick="showCompleteModal()">完成工单</button>
+        {% endif %}
+    </div>
+    <div id="completeModal" style="display: none; margin-top: 20px; padding: 20px; background: #f8f9fa; border-radius: 8px;">
+        <h4 style="margin-bottom: 15px;">填写完成备注</h4>
+        <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}">
+            <input type="hidden" name="status" value="completed">
+            <div class="form-group">
+                <textarea name="completion_note" class="form-control" rows="4" placeholder="请填写维修处理情况..." required></textarea>
+            </div>
+            <button type="submit" class="btn btn-success">确认完成</button>
+            <button type="button" class="btn btn-secondary" onclick="hideCompleteModal()">取消</button>
+        </form>
+    </div>
+    {% endif %}
+    {% if session.get('user_role') == 'supervisor' and order.status in ['assigned', 'in_progress'] %}
+    <div class="status-buttons">
+        <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;" onsubmit="return confirm('确定要取消此工单吗？');">
+            <input type="hidden" name="status" value="cancelled">
+            <button type="submit" class="btn btn-danger">取消工单</button>
+        </form>
+    </div>
+    {% endif %}
+</div>
+{% if session.get('user_role') == 'supervisor' and order.status == 'pending' %}
+<div class="card">
+    <h2 class="card-title">👷 派单给维修师傅</h2>
+    <form method="POST" action="{{ url_for('assign_order', order_id=order.id) }}" id="assignForm">
+        <div class="alert alert-info" style="background: #d1ecf1; color: #0c5460; padding: 12px; border-radius: 6px; margin-bottom: 20px; border-left: 4px solid #17a2b8;">
+            <strong>💡 提示：</strong>该工单报修类型为 <strong>{{ order.repair_type }}</strong>，希望上门时间为 <strong>{{ order.preferred_time.strftime('%Y-%m-%d %H:%M') }}</strong>
+        </div>
+        {% for tech_data in technicians %}
+        {% set tech = tech_data.technician %}
+        {% set today_tasks = tech_data.today_tasks %}
+        {% set conflicts = tech_data.conflicts %}
+        {% set has_matching_skill = order.repair_type in tech.skills.split(',') %}
+        <label class="technician-option" onclick="selectTechnician(this, {{ tech.user_id }})">
+            <input type="radio" name="technician_id" value="{{ tech.user_id }}" class="tech-radio" data-tech-id="{{ tech.user_id }}">
+            <div class="technician-info">
+                <div>
+                    <span class="tech-name">{{ tech.user.name }}</span>
+                    <span class="task-count {% if today_tasks >= 3 %}busy{% endif %}" style="margin-left: 10px;">
+                        今日 {{ today_tasks }} 个任务
+                    </span>
+                </div>
+                <div style="color: #888; font-size: 0.9rem;">
+                    📞 {{ tech.user.phone }}
+                </div>
+            </div>
+            <div class="tech-skills">
+                {% for skill in tech.skills.split(',') %}
+                <span class="skill-tag {% if skill == order.repair_type %}matching{% endif %}">
+                    {% if skill == order.repair_type %}✓ {% endif %}{{ skill }}
+                </span>
+                {% endfor %}
+            </div>
+            {% if conflicts %}
+            <div class="conflict-warning">
+                ⚠️ 时间冲突警告：该师傅在此时段附近已有 {{ conflicts|length }} 个任务：
+                <ul style="margin-top: 5px; padding-left: 20px;">
+                    {% for c in conflicts %}
+                    <li>{{ c.order_no }} - {{ c.preferred_time.strftime('%H:%M') }} ({{ c.building }}栋{{ c.room_number }}室)</li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+        </label>
+        {% endfor %}
+        <div style="text-align: right; margin-top: 20px;">
+            <button type="submit" class="btn btn-primary" onclick="return confirmAssign();">确认派单</button>
+        </div>
+    </form>
+</div>
+{% endif %}
+<div style="text-align: center; margin-top: 20px;">
+    <a href="{{ url_for('orders') }}" class="btn btn-secondary">返回工单列表</a>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function selectTechnician(element, techId) {
+    document.querySelectorAll('.technician-option').forEach(el => {
+        el.classList.remove('selected');
+    });
+    element.classList.add('selected');
+    const radio = element.querySelector('input[type="radio"]');
+    radio.checked = true;
+}
+function confirmAssign() {
+    const selected = document.querySelector('input[name="technician_id"]:checked');
+    if (!selected) {
+        alert('请先选择一位维修师傅');
+        return false;
+    }
+    const techName = document.querySelector('input[name="technician_id"]:checked').closest('.technician-option').querySelector('.tech-name').textContent;
+    return confirm(`确定要将此工单派单给 ${techName} 吗？`);
+}
+function showCompleteModal() {
+    document.getElementById('completeModal').style.display = 'block';
+}
+function hideCompleteModal() {
+    document.getElementById('completeModal').style.display = 'none';
+}
+document.addEventListener('DOMContentLoaded', function() {
+    const firstOption = document.querySelector('.technician-option');
+    if (firstOption) {
+        firstOption.classList.add('selected');
+        const radio = firstOption.querySelector('input[type="radio"]');
+        if (radio) radio.checked = true;
+    }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,111 @@
+{% extends 'base.html' %}
+{% block title %}统计报表 - 社区维修工单系统{% endblock %}
+{% block content %}
+<div class="stat-cards">
+    <div class="stat-card">
+        <h3>总工单数量</h3>
+        <div class="number">{{ total_orders }}</div>
+    </div>
+    <div class="stat-card urgent">
+        <h3>紧急/高优工单</h3>
+        <div class="number">{{ urgent_count }}</div>
+    </div>
+    <div class="stat-card">
+        <h3>平均完成时间</h3>
+        <div class="number" style="font-size: 1.5rem;">{{ average_completion_time }}</div>
+    </div>
+</div>
+<div class="card">
+    <h2 class="card-title">📊 工单状态统计</h2>
+    <div class="row" style="display: flex; flex-wrap: wrap; gap: 15px; margin-top: 20px;">
+        {% for value, label in order_statuses %}
+        <div style="flex: 1; min-width: 150px; background: #f8f9fa; padding: 20px; border-radius: 8px; text-align: center;">
+            <div style="font-size: 2rem; font-weight: 700; color: #667eea;">{{ status_counts[value] }}</div>
+            <div style="color: #666; margin-top: 5px;">{{ label }}</div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+<div class="chart-container">
+    <h2 class="card-title">📈 近7天工单趋势</h2>
+    <div class="bar-chart">
+        {% set max_value = 1 %}
+        {% for day in weekly_data %}
+            {% if day.created > max_value %}{% set max_value = day.created %}{% endif %}
+            {% if day.completed > max_value %}{% set max_value = day.completed %}{% endif %}
+        {% endfor %}
+        {% for day in weekly_data %}
+        <div class="bar-group">
+            <div class="bar-stack">
+                {% set created_height = (day.created / max_value * 100) if max_value > 0 else 0 %}
+                {% set completed_height = (day.completed / max_value * 100) if max_value > 0 else 0 %}
+                <div class="bar" style="height: {{ created_height }}%;">
+                    {% if day.created > 0 %}
+                    <span class="bar-value">{{ day.created }}</span>
+                    {% endif %}
+                </div>
+                <div class="bar completed" style="height: {{ completed_height }}%; margin-top: 5px;">
+                    {% if day.completed > 0 %}
+                    <span class="bar-value">{{ day.completed }}</span>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="bar-label">{{ day.date }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="legend">
+        <div class="legend-item">
+            <div class="legend-color" style="background: #667eea;"></div>
+            <span>新增工单</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #28a745;"></div>
+            <span>完成工单</span>
+        </div>
+    </div>
+</div>
+<div class="card">
+    <h2 class="card-title">👷 维修师傅今日任务</h2>
+    <table class="tech-table">
+        <thead>
+            <tr>
+                <th>维修师傅</th>
+                <th>技能</th>
+                <th>今日任务数</th>
+                <th>工作负荷</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for tech in tech_today_tasks %}
+            <tr class="{% if tech.task_count >= 3 %}busy-row{% endif %}">
+                <td><strong>{{ tech.name }}</strong></td>
+                <td>
+                    {% for skill in tech.skills.split(',') %}
+                    <span class="skill-tag">{{ skill }}</span>
+                    {% endfor %}
+                </td>
+                <td>
+                    <span class="badge {% if tech.task_count >= 3 %}badge-urgent{% elif tech.task_count >= 1 %}badge-medium{% else %}badge-low{% endif %}">
+                        {{ tech.task_count }} 个
+                    </span>
+                </td>
+                <td>
+                    {% if tech.task_count >= 3 %}
+                    <span style="color: #dc3545;">⚠️ 繁忙</span>
+                    {% elif tech.task_count >= 1 %}
+                    <span style="color: #ffc107;">⚡ 适中</span>
+                    {% else %}
+                    <span style="color: #28a745;">✅ 空闲</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="4" style="text-align: center; color: #999; padding: 40px;">暂无维修师傅数据</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

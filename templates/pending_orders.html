@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% block title %}待分配工单 - 社区维修工单系统{% endblock %}
+{% block content %}
+<div class="card">
+    <h2 class="card-title">⏳ 待分配工单</h2>
+    <div class="alert alert-info" style="background: #d1ecf1; color: #0c5460; padding: 12px; border-radius: 6px; margin-bottom: 20px; border-left: 4px solid #17a2b8;">
+        <strong>💡 提示：</strong>工单按紧急程度自动排序，紧急工单优先处理。点击操作列的"派单"按钮进行派单。
+    </div>
+    <table>
+        <thead>
+            <tr>
+                <th>优先级</th>
+                <th>工单号</th>
+                <th>地址</th>
+                <th>联系人</th>
+                <th>报修类型</th>
+                <th>紧急程度</th>
+                <th>希望上门时间</th>
+                <th>创建时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for order in orders %}
+            <tr>
+                <td>
+                    {% if loop.index <= 3 %}
+                    <span style="color: #dc3545; font-weight: 600;">#{{ loop.index }}</span>
+                    {% else %}
+                    <span style="color: #6c757d;">#{{ loop.index }}</span>
+                    {% endif %}
+                </td>
+                <td><strong>{{ order.order_no }}</strong></td>
+                <td>{{ order.building }}栋{{ order.room_number }}室</td>
+                <td>{{ order.contact_name }}<br><small style="color:#999">{{ order.contact_phone }}</small></td>
+                <td>{{ order.repair_type }}</td>
+                <td>
+                    <span class="badge badge-{{ order.urgency }}">
+                        {% for value, label in [('low', '低'), ('medium', '中'), ('high', '高'), ('urgent', '紧急')] %}
+                        {% if value == order.urgency %}{{ label }}{% endif %}
+                        {% endfor %}
+                    </span>
+                </td>
+                <td>{{ order.preferred_time.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td>{{ order.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td>
+                    <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-sm btn-primary">派单</a>
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="9" style="text-align: center; color: #999; padding: 40px;">
+                    🎉 太棒了！当前没有待分配的工单
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% if orders %}
+    <div style="text-align: right; margin-top: 20px;">
+        <span style="color: #666;">共 {{ orders|length }} 条待分配工单</span>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

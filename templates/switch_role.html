@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}切换角色 - 社区维修工单系统{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 500px; margin: 0 auto;">
+    <h2 class="card-title">🔄 角色信息</h2>
+    <div style="text-align: center; padding: 20px 0;">
+        <div style="font-size: 3rem; margin-bottom: 15px;">👤</div>
+        <h3>{{ user.name }}</h3>
+        <p style="color: #666; margin-top: 10px;">用户名：{{ user.username }}</p>
+        <p style="color: #666;">联系电话：{{ user.phone }}</p>
+        <div style="margin-top: 20px;">
+            <span class="role-badge" style="font-size: 1rem; padding: 8px 16px; background: #667eea; color: white;">
+                {% if user.role == 'receptionist' %}前台
+                {% elif user.role == 'supervisor' %}主管
+                {% elif user.role == 'technician' %}维修师傅
+                {% endif %}
+            </span>
+        </div>
+    </div>
+    <div style="background: #f8f9fa; padding: 15px; border-radius: 8px; margin: 20px 0;">
+        <h4 style="margin-bottom: 10px;">📋 当前角色权限：</h4>
+        <ul style="color: #666; padding-left: 20px; line-height: 2;">
+            {% if user.role == 'receptionist' %}
+            <li>登记居民报修，创建工单</li>
+            <li>查看所有工单列表</li>
+            <li>查看工单详情</li>
+            {% elif user.role == 'supervisor' %}
+            <li>登记居民报修，创建工单</li>
+            <li>查看所有工单列表</li>
+            <li>查看待分配工单并派单</li>
+            <li>查看维修师傅技能和任务量</li>
+            <li>查看统计报表</li>
+            {% elif user.role == 'technician' %}
+            <li>查看分配给自己的工单</li>
+            <li>更新工单状态（开始处理、完成）</li>
+            <li>查看统计报表</li>
+            {% endif %}
+        </ul>
+    </div>
+    <div style="text-align: center;">
+        <a href="{{ url_for('dashboard') }}" class="btn btn-primary">返回工作台</a>
+        <a href="{{ url_for('logout') }}" class="btn btn-secondary">切换账号</a>
+    </div>
+</div>
+{% endblock %}

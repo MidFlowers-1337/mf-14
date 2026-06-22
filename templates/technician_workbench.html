@@ -1,0 +1,117 @@
+{% extends 'base.html' %}
+{% block title %}我的工作台 - 社区维修工单系统{% endblock %}
+{% block content %}
+<div class="stat-cards">
+    <div class="stat-card">
+        <h3>今日任务</h3>
+        <div class="number">{{ today_orders|length }}</div>
+    </div>
+    <div class="stat-card">
+        <h3>待处理</h3>
+        <div class="number" style="color: #fd7e14;">{{ pending_orders|length }}</div>
+    </div>
+    <div class="stat-card urgent">
+        <h3>今日紧急</h3>
+        <div class="number">{{ today_orders|selectattr('urgency', 'in', ['urgent', 'high'])|list|length }}</div>
+    </div>
+</div>
+<div class="card">
+    <h2 class="card-title">📅 今日任务</h2>
+    {% if today_orders %}
+    <div class="workbench-grid">
+        {% for order in today_orders %}
+        <div class="order-card {% if order.urgency in ['urgent', 'high'] %}urgent{% endif %}">
+            <div class="order-card-header">
+                <span class="order-no">{{ order.order_no }}</span>
+                <div>
+                    <span class="badge badge-{{ order.status }}">
+                        {% for value, label in [('pending', '待分配'), ('assigned', '已派单'), ('in_progress', '处理中'), ('completed', '已完成'), ('cancelled', '已取消')] %}
+                        {% if value == order.status %}{{ label }}{% endif %}
+                        {% endfor %}
+                    </span>
+                    <span class="badge badge-{{ order.urgency }}" style="margin-left: 5px;">
+                        {% for value, label in [('low', '低'), ('medium', '中'), ('high', '高'), ('urgent', '紧急')] %}
+                        {% if value == order.urgency %}{{ label }}{% endif %}
+                        {% endfor %}
+                    </span>
+                </div>
+            </div>
+            <div class="order-info">
+                <div>📍 {{ order.building }}栋{{ order.room_number }}室</div>
+                <div>👤 {{ order.contact_name }} ({{ order.contact_phone }})</div>
+                <div>🔧 {{ order.repair_type }}</div>
+                <div>⏰ {{ order.preferred_time.strftime('%H:%M') }}</div>
+            </div>
+            <div style="background: #f8f9fa; padding: 10px; border-radius: 6px; margin: 10px 0; font-size: 0.9rem; color: #666;">
+                {{ order.description[:50] }}{% if order.description|length > 50 %}...{% endif %}
+            </div>
+            <div class="order-actions">
+                <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-sm btn-primary">详情</a>
+                {% if order.status == 'assigned' and order.assigned_to == session.get('user_id') %}
+                <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;">
+                    <input type="hidden" name="status" value="in_progress">
+                    <button type="submit" class="btn btn-sm btn-warning">开始处理</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div style="text-align: center; padding: 40px; color: #999;">
+        🎉 太棒了！您今天没有任务安排
+    </div>
+    {% endif %}
+</div>
+<div class="card">
+    <h2 class="card-title">📋 待处理工单</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>工单号</th>
+                <th>地址</th>
+                <th>联系人</th>
+                <th>报修类型</th>
+                <th>紧急程度</th>
+                <th>状态</th>
+                <th>希望上门时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for order in pending_orders %}
+            <tr>
+                <td><strong>{{ order.order_no }}</strong></td>
+                <td>{{ order.building }}栋{{ order.room_number }}室</td>
+                <td>{{ order.contact_name }}<br><small style="color:#999">{{ order.contact_phone }}</small></td>
+                <td>{{ order.repair_type }}</td>
+                <td>
+                    <span class="badge badge-{{ order.urgency }}">
+                        {% for value, label in [('low', '低'), ('medium', '中'), ('high', '高'), ('urgent', '紧急')] %}
+                        {% if value == order.urgency %}{{ label }}{% endif %}
+                        {% endfor %}
+                    </span>
+                </td>
+                <td>
+                    <span class="badge badge-{{ order.status }}">
+                        {% for value, label in [('assigned', '已派单'), ('in_progress', '处理中')] %}
+                        {% if value == order.status %}{{ label }}{% endif %}
+                        {% endfor %}
+                    </span>
+                </td>
+                <td>{{ order.preferred_time.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td>
+                    <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-sm btn-primary">查看</a>
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="8" style="text-align: center; color: #999; padding: 40px;">
+                    暂无待处理工单
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
