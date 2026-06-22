@@ -5,7 +5,7 @@
     <h2 class="card-title">
         📋 工单详情
         <span class="badge badge-{{ order.status }}" style="margin-left: 10px; font-size: 0.9rem;">
-            {% for value, label in [('pending', '待分配'), ('assigned', '已派单'), ('in_progress', '处理中'), ('completed', '已完成'), ('cancelled', '已取消')] %}
+            {% for value, label in [('pending', '待分配'), ('assigned', '已派单'), ('accepted', '已接单'), ('in_progress', '处理中'), ('waiting_confirmation', '等待居民确认'), ('completed', '已完成'), ('cancelled', '已取消')] %}
             {% if value == order.status %}{{ label }}{% endif %}
             {% endfor %}
         </span>
@@ -15,6 +15,31 @@
             {% endfor %}
         </span>
     </h2>
+    <div class="timeline">
+        {% set status_order = [
+            ('pending', '创建工单', order.created_at),
+            ('assigned', '已派单', order.assigned_at),
+            ('accepted', '师傅已接单', order.accepted_at),
+            ('in_progress', '处理中', none),
+            ('waiting_confirmation', '等待居民确认', none),
+            ('completed', '已完成', order.completed_at)
+        ] %}
+        {% set current_idx = namespace(value=0) %}
+        {% for item in status_order %}
+            {% if item[0] == order.status %}{% set current_idx.value = loop.index0 %}{% endif %}
+        {% endfor %}
+        {% for item in status_order %}
+        <div class="timeline-item">
+            <div class="timeline-dot {% if loop.index0 < current_idx.value %}done{% elif loop.index0 == current_idx.value %}current{% endif %}"></div>
+            <div class="timeline-text {% if loop.index0 <= current_idx.value %}done{% endif %}">
+                {{ item[1] }}
+                {% if item[2] %}
+                <span style="color: #999; font-size: 0.85rem; margin-left: 10px;">{{ item[2].strftime('%Y-%m-%d %H:%M') }}</span>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
     <div class="detail-grid">
         <div class="detail-item">
             <span class="detail-label">工单号：</span>
@@ -58,6 +83,12 @@
             <span class="detail-value">{{ order.assigned_at.strftime('%Y-%m-%d %H:%M:%S') if order.assigned_at else '-' }}</span>
         </div>
         {% endif %}
+        {% if order.accepted_at %}
+        <div class="detail-item">
+            <span class="detail-label">接单时间：</span>
+            <span class="detail-value">{{ order.accepted_at.strftime('%Y-%m-%d %H:%M:%S') }}</span>
+        </div>
+        {% endif %}
         {% if order.completed_at %}
         <div class="detail-item">
             <span class="detail-label">完成时间：</span>
@@ -71,6 +102,12 @@
     <div style="background: #f8f9fa; padding: 15px; border-radius: 6px; margin: 10px 0 20px 0;">
         {{ order.description }}
     </div>
+    {% if order.material_cost and order.material_cost > 0 %}
+    <div class="cost-item">
+        <span class="detail-label">💸 材料费用：</span>
+        <strong>¥{{ '%.2f'|format(order.material_cost) }}</strong>
+    </div>
+    {% endif %}
     {% if order.completion_note %}
     <div class="detail-item" style="margin-top: 20px;">
         <span class="detail-label">完成备注：</span>
@@ -79,31 +116,71 @@
         {{ order.completion_note }}
     </div>
     {% endif %}
-    {% if session.get('user_role') == 'technician' and order.assigned_to == session.get('user_id') and order.status in ['assigned', 'in_progress'] %}
+
+    {% if session.get('user_role') == 'technician' and order.assigned_to == session.get('user_id') %}
     <div class="status-buttons">
         {% if order.status == 'assigned' %}
+        <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;">
+            <input type="hidden" name="status" value="accepted">
+            <button type="submit" class="btn btn-primary">✓ 接单</button>
+        </form>
+        {% endif %}
+        {% if order.status == 'accepted' %}
         <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;">
             <input type="hidden" name="status" value="in_progress">
             <button type="submit" class="btn btn-warning">开始处理</button>
         </form>
         {% endif %}
         {% if order.status == 'in_progress' %}
-        <button type="button" class="btn btn-success" onclick="showCompleteModal()">完成工单</button>
+        <button type="button" class="btn btn-warning" onclick="showWaitModal()">维修完成，等待居民确认</button>
+        {% endif %}
+        {% if order.status == 'waiting_confirmation' %}
+        <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;">
+            <input type="hidden" name="status" value="in_progress">
+            <button type="submit" class="btn btn-secondary">返回继续处理</button>
+        </form>
+        <button type="button" class="btn btn-success" onclick="showCompleteModal()">确认完成工单</button>
         {% endif %}
     </div>
+
+    <div id="waitModal" style="display: none; margin-top: 20px; padding: 20px; background: #f8f9fa; border-radius: 8px;">
+        <h4 style="margin-bottom: 15px;">填写维修信息，等待居民确认</h4>
+        <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}">
+            <input type="hidden" name="status" value="waiting_confirmation">
+            <div class="form-group">
+                <label>材料费用（元）</label>
+                <input type="number" name="material_cost" class="form-control" step="0.01" min="0" placeholder="请输入材料费用，如：150.00">
+            </div>
+            <div class="form-group">
+                <label>维修情况说明</label>
+                <textarea name="completion_note" class="form-control" rows="3" placeholder="请简要说明维修处理情况..."></textarea>
+            </div>
+            <button type="submit" class="btn btn-warning">提交，等待居民确认</button>
+            <button type="button" class="btn btn-secondary" onclick="hideWaitModal()">取消</button>
+        </form>
+    </div>
+
     <div id="completeModal" style="display: none; margin-top: 20px; padding: 20px; background: #f8f9fa; border-radius: 8px;">
-        <h4 style="margin-bottom: 15px;">填写完成备注</h4>
+        <h4 style="margin-bottom: 15px;">确认完成工单</h4>
         <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}">
             <input type="hidden" name="status" value="completed">
+            {% if not order.material_cost or order.material_cost == 0 %}
             <div class="form-group">
-                <textarea name="completion_note" class="form-control" rows="4" placeholder="请填写维修处理情况..." required></textarea>
+                <label>材料费用（元）</label>
+                <input type="number" name="material_cost" class="form-control" step="0.01" min="0" placeholder="请输入材料费用，如：150.00">
+            </div>
+            {% endif %}
+            <div class="form-group">
+                <label>完成备注 <span class="required">*</span></label>
+                <textarea name="completion_note" class="form-control" rows="4" placeholder="请填写维修处理情况..." required>{{ order.completion_note or '' }}</textarea>
             </div>
             <button type="submit" class="btn btn-success">确认完成</button>
             <button type="button" class="btn btn-secondary" onclick="hideCompleteModal()">取消</button>
         </form>
     </div>
     {% endif %}
-    {% if session.get('user_role') == 'supervisor' and order.status in ['assigned', 'in_progress'] %}
+
+    {% if session.get('user_role') == 'supervisor' and order.status in ['assigned', 'accepted', 'in_progress', 'waiting_confirmation'] %}
     <div class="status-buttons">
         <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;" onsubmit="return confirm('确定要取消此工单吗？');">
             <input type="hidden" name="status" value="cancelled">
@@ -112,6 +189,7 @@
     </div>
     {% endif %}
 </div>
+
 {% if session.get('user_role') == 'supervisor' and order.status == 'pending' %}
 <div class="card">
     <h2 class="card-title">👷 派单给维修师傅</h2>
@@ -162,6 +240,7 @@
     </form>
 </div>
 {% endif %}
+
 <div style="text-align: center; margin-top: 20px;">
     <a href="{{ url_for('orders') }}" class="btn btn-secondary">返回工单列表</a>
 </div>
@@ -187,9 +266,17 @@ function confirmAssign() {
 }
 function showCompleteModal() {
     document.getElementById('completeModal').style.display = 'block';
+    document.getElementById('waitModal').style.display = 'none';
 }
 function hideCompleteModal() {
     document.getElementById('completeModal').style.display = 'none';
+}
+function showWaitModal() {
+    document.getElementById('waitModal').style.display = 'block';
+    document.getElementById('completeModal').style.display = 'none';
+}
+function hideWaitModal() {
+    document.getElementById('waitModal').style.display = 'none';
 }
 document.addEventListener('DOMContentLoaded', function() {
     const firstOption = document.querySelector('.technician-option');

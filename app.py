@@ -42,11 +42,13 @@ class WorkOrder(db.Model):
     urgency = db.Column(db.String(20), nullable=False)
     description = db.Column(db.Text, nullable=False)
     preferred_time = db.Column(db.DateTime, nullable=False)
-    status = db.Column(db.String(20), default='pending')
+    status = db.Column(db.String(30), default='pending')
     assigned_to = db.Column(db.Integer, db.ForeignKey('user.id'))
     assigned_at = db.Column(db.DateTime)
+    accepted_at = db.Column(db.DateTime)
     completed_at = db.Column(db.DateTime)
     completion_note = db.Column(db.Text)
+    material_cost = db.Column(db.Float, default=0.0)
     created_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
@@ -59,10 +61,22 @@ URGENCY_LEVELS = [('low', '低'), ('medium', '中'), ('high', '高'), ('urgent',
 ORDER_STATUSES = [
     ('pending', '待分配'),
     ('assigned', '已派单'),
+    ('accepted', '已接单'),
     ('in_progress', '处理中'),
+    ('waiting_confirmation', '等待居民确认'),
     ('completed', '已完成'),
     ('cancelled', '已取消')
 ]
+
+STATUS_TRANSITIONS = {
+    'pending': ['assigned', 'cancelled'],
+    'assigned': ['accepted', 'cancelled'],
+    'accepted': ['in_progress', 'cancelled'],
+    'in_progress': ['waiting_confirmation', 'cancelled'],
+    'waiting_confirmation': ['completed', 'in_progress'],
+    'completed': [],
+    'cancelled': []
+}
 ROLES = [
     ('receptionist', '前台'),
     ('supervisor', '主管'),
@@ -129,6 +143,16 @@ def check_time_conflict(technician_id, preferred_time, exclude_order_id=None):
         query = query.filter(WorkOrder.id != exclude_order_id)
     conflicts = query.all()
     return conflicts
+
+
+def can_transition_status(current_status, new_status):
+    allowed = STATUS_TRANSITIONS.get(current_status, [])
+    return new_status in allowed
+
+
+def get_status_label(status):
+    status_map = dict(ORDER_STATUSES)
+    return status_map.get(status, status)
 
 
 @app.route('/')
@@ -267,8 +291,13 @@ def orders():
 @login_required
 def order_detail(order_id):
     order = WorkOrder.query.get_or_404(order_id)
+    user_role = session.get('user_role')
+    user_id = session.get('user_id')
+    if user_role == 'technician' and order.assigned_to != user_id:
+        flash('您无权查看该工单详情', 'error')
+        return redirect(url_for('technician_workbench'))
     technicians = []
-    if order.status == 'pending' and session.get('user_role') in ['supervisor']:
+    if order.status == 'pending' and user_role in ['supervisor']:
         techs = Technician.query.all()
         for tech in techs:
             today_tasks = get_technician_today_tasks(tech.user_id)
@@ -278,7 +307,8 @@ def order_detail(order_id):
                 'today_tasks': today_tasks,
                 'conflicts': conflicts
             })
-    return render_template('order_detail.html', order=order, technicians=technicians)
+    return render_template('order_detail.html', order=order, technicians=technicians,
+                           status_transitions=STATUS_TRANSITIONS)
 
 
 @app.route('/orders/pending')
@@ -344,9 +374,10 @@ def technician_workbench():
     ).order_by(WorkOrder.preferred_time.asc()).all()
     pending_orders = WorkOrder.query.filter(
         WorkOrder.assigned_to == user_id,
-        WorkOrder.status.in_(['assigned', 'in_progress'])
+        WorkOrder.status.in_(['assigned', 'accepted', 'in_progress', 'waiting_confirmation'])
     ).order_by(WorkOrder.preferred_time.asc()).all()
-    return render_template('technician_workbench.html', today_orders=today_orders, pending_orders=pending_orders)
+    return render_template('technician_workbench.html', today_orders=today_orders, pending_orders=pending_orders,
+                           order_statuses=ORDER_STATUSES)
 
 
 @app.route('/orders/<int:order_id>/status', methods=['POST'])
@@ -355,20 +386,46 @@ def update_order_status(order_id):
     order = WorkOrder.query.get_or_404(order_id)
     new_status = request.form.get('status', '').strip()
     completion_note = request.form.get('completion_note', '').strip()
-    valid_statuses = ['assigned', 'in_progress', 'completed', 'cancelled']
+    material_cost_str = request.form.get('material_cost', '0').strip()
+    user_role = session.get('user_role')
+    user_id = session.get('user_id')
+    valid_statuses = [s[0] for s in ORDER_STATUSES]
     if new_status not in valid_statuses:
         flash('无效的状态', 'error')
         return redirect(url_for('order_detail', order_id=order_id))
-    if session.get('user_role') == 'technician' and order.assigned_to != session.get('user_id'):
+    if user_role == 'technician' and order.assigned_to != user_id:
         flash('您只能更新分配给自己的工单', 'error')
         return redirect(url_for('order_detail', order_id=order_id))
+    if not can_transition_status(order.status, new_status):
+        flash(f'状态更新不允许：无法从「{get_status_label(order.status)}」变更为「{get_status_label(new_status)}」', 'error')
+        return redirect(url_for('order_detail', order_id=order_id))
+    if user_role == 'technician':
+        allowed_tech_statuses = ['accepted', 'in_progress', 'waiting_confirmation', 'completed']
+        if new_status not in allowed_tech_statuses:
+            flash('维修师傅无权执行此操作', 'error')
+            return redirect(url_for('order_detail', order_id=order_id))
     try:
+        material_cost = 0.0
+        if material_cost_str:
+            try:
+                material_cost = float(material_cost_str)
+                if material_cost < 0:
+                    material_cost = 0.0
+            except ValueError:
+                material_cost = 0.0
         order.status = new_status
+        if new_status == 'accepted':
+            order.accepted_at = datetime.now()
+        if new_status == 'waiting_confirmation':
+            if material_cost > 0:
+                order.material_cost = material_cost
         if new_status == 'completed':
             order.completed_at = datetime.now()
             order.completion_note = completion_note
+            if material_cost > 0:
+                order.material_cost = material_cost
         db.session.commit()
-        flash('工单状态已更新', 'success')
+        flash(f'工单状态已更新为「{get_status_label(new_status)}」', 'success')
     except Exception as e:
         db.session.rollback()
         flash(f'更新失败：{str(e)}', 'error')

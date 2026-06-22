@@ -25,7 +25,7 @@
                 <span class="order-no">{{ order.order_no }}</span>
                 <div>
                     <span class="badge badge-{{ order.status }}">
-                        {% for value, label in [('pending', '待分配'), ('assigned', '已派单'), ('in_progress', '处理中'), ('completed', '已完成'), ('cancelled', '已取消')] %}
+                        {% for value, label in [('pending', '待分配'), ('assigned', '已派单'), ('accepted', '已接单'), ('in_progress', '处理中'), ('waiting_confirmation', '待确认'), ('completed', '已完成'), ('cancelled', '已取消')] %}
                         {% if value == order.status %}{{ label }}{% endif %}
                         {% endfor %}
                     </span>
@@ -45,9 +45,20 @@
             <div style="background: #f8f9fa; padding: 10px; border-radius: 6px; margin: 10px 0; font-size: 0.9rem; color: #666;">
                 {{ order.description[:50] }}{% if order.description|length > 50 %}...{% endif %}
             </div>
+            {% if order.material_cost and order.material_cost > 0 %}
+            <div style="color: #856404; font-weight: 600; margin-bottom: 10px;">
+                💸 材料费用：¥{{ '%.2f'|format(order.material_cost) }}
+            </div>
+            {% endif %}
             <div class="order-actions">
                 <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-sm btn-primary">详情</a>
                 {% if order.status == 'assigned' and order.assigned_to == session.get('user_id') %}
+                <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;">
+                    <input type="hidden" name="status" value="accepted">
+                    <button type="submit" class="btn btn-sm btn-primary">✓ 接单</button>
+                </form>
+                {% endif %}
+                {% if order.status == 'accepted' and order.assigned_to == session.get('user_id') %}
                 <form method="POST" action="{{ url_for('update_order_status', order_id=order.id) }}" style="display: inline;">
                     <input type="hidden" name="status" value="in_progress">
                     <button type="submit" class="btn btn-sm btn-warning">开始处理</button>
@@ -94,7 +105,7 @@
                 </td>
                 <td>
                     <span class="badge badge-{{ order.status }}">
-                        {% for value, label in [('assigned', '已派单'), ('in_progress', '处理中')] %}
+                        {% for value, label in [('assigned', '已派单'), ('accepted', '已接单'), ('in_progress', '处理中'), ('waiting_confirmation', '待确认')] %}
                         {% if value == order.status %}{{ label }}{% endif %}
                         {% endfor %}
                     </span>

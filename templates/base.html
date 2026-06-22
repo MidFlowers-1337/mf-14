@@ -232,9 +232,17 @@
             background: #cce5ff;
             color: #004085;
         }
+        .badge-accepted {
+            background: #e0cffc;
+            color: #4a1d96;
+        }
         .badge-in_progress {
             background: #d1ecf1;
             color: #0c5460;
+        }
+        .badge-waiting_confirmation {
+            background: #ffe8cc;
+            color: #842029;
         }
         .badge-completed {
             background: #d4edda;
@@ -243,6 +251,51 @@
         .badge-cancelled {
             background: #f8d7da;
             color: #721c24;
+        }
+        .cost-item {
+            background: #fff3cd;
+            padding: 15px;
+            border-radius: 6px;
+            margin: 10px 0 20px 0;
+            border-left: 4px solid #ffc107;
+        }
+        .cost-item strong {
+            color: #856404;
+            font-size: 1.2rem;
+        }
+        .timeline {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 8px;
+        }
+        .timeline-item {
+            display: flex;
+            gap: 10px;
+            padding: 8px 0;
+            align-items: center;
+        }
+        .timeline-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #ccc;
+            flex-shrink: 0;
+        }
+        .timeline-dot.done {
+            background: #28a745;
+        }
+        .timeline-dot.current {
+            background: #667eea;
+            box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.2);
+        }
+        .timeline-text {
+            flex: 1;
+            color: #666;
+        }
+        .timeline-text.done {
+            color: #333;
+            font-weight: 500;
         }
         .badge-urgent {
             background: #dc3545;
