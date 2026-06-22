@@ -14,6 +14,18 @@
         <h3>平均完成时间</h3>
         <div class="number" style="font-size: 1.5rem;">{{ average_completion_time }}</div>
     </div>
+    <div class="stat-card" style="border-top-color: #28a745;">
+        <h3>😊 满意工单</h3>
+        <div class="number" style="color: #28a745;">{{ satisfied_count }}</div>
+    </div>
+    <div class="stat-card" style="border-top-color: #dc3545;">
+        <h3>😞 不满意工单</h3>
+        <div class="number" style="color: #dc3545;">{{ dissatisfied_count }}</div>
+    </div>
+    <div class="stat-card" style="border-top-color: #fd7e14;">
+        <h3>🔄 需要返修</h3>
+        <div class="number" style="color: #fd7e14;">{{ rework_count }}</div>
+    </div>
 </div>
 <div class="card">
     <h2 class="card-title">📊 工单状态统计</h2>

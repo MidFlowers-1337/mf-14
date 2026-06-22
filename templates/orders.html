@@ -35,6 +35,13 @@
                 {% endfor %}
             </select>
         </div>
+        <div class="form-group">
+            <label>返修状态</label>
+            <select name="needs_rework" class="form-control">
+                <option value="">全部</option>
+                <option value="yes" {% if needs_rework_filter == 'yes' %}selected{% endif %}>需要返修</option>
+            </select>
+        </div>
         <button type="submit" class="btn btn-primary">搜索</button>
         <button type="button" class="btn btn-secondary" onclick="window.location.href='{{ url_for('orders') }}'">重置</button>
     </form>
@@ -67,6 +74,9 @@
                     <span class="badge badge-{{ order.status }}">
                         {% for value, label in order_statuses %}{% if value == order.status %}{{ label }}{% endif %}{% endfor %}
                     </span>
+                    {% if order.needs_rework %}
+                    <br><span class="badge" style="background: #dc3545; color: white; margin-top: 4px;">🔄 需要返修</span>
+                    {% endif %}
                 </td>
                 <td>{{ order.preferred_time.strftime('%Y-%m-%d %H:%M') }}</td>
                 <td>
@@ -83,7 +93,7 @@
     {% if orders.pages > 1 %}
     <div class="pagination">
         {% if orders.has_prev %}
-        <a href="{{ url_for('orders', page=orders.prev_num, search=search, status=status_filter, urgency=urgency_filter, repair_type=repair_type_filter) }}">上一页</a>
+        <a href="{{ url_for('orders', page=orders.prev_num, search=search, status=status_filter, urgency=urgency_filter, repair_type=repair_type_filter, needs_rework=needs_rework_filter) }}">上一页</a>
         {% else %}
         <span class="disabled">上一页</span>
         {% endif %}
@@ -92,14 +102,14 @@
         {% if page_num == orders.page %}
         <span class="active">{{ page_num }}</span>
         {% else %}
-        <a href="{{ url_for('orders', page=page_num, search=search, status=status_filter, urgency=urgency_filter, repair_type=repair_type_filter) }}">{{ page_num }}</a>
+        <a href="{{ url_for('orders', page=page_num, search=search, status=status_filter, urgency=urgency_filter, repair_type=repair_type_filter, needs_rework=needs_rework_filter) }}">{{ page_num }}</a>
         {% endif %}
         {% else %}
         <span>...</span>
         {% endif %}
         {% endfor %}
         {% if orders.has_next %}
-        <a href="{{ url_for('orders', page=orders.next_num, search=search, status=status_filter, urgency=urgency_filter, repair_type=repair_type_filter) }}">下一页</a>
+        <a href="{{ url_for('orders', page=orders.next_num, search=search, status=status_filter, urgency=urgency_filter, repair_type=repair_type_filter, needs_rework=needs_rework_filter) }}">下一页</a>
         {% else %}
         <span class="disabled">下一页</span>
         {% endif %}

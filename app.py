@@ -52,8 +52,22 @@ class WorkOrder(db.Model):
     created_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+    needs_rework = db.Column(db.Boolean, default=False)
     technician = db.relationship('User', foreign_keys=[assigned_to], backref='assigned_orders')
     creator = db.relationship('User', foreign_keys=[created_by], backref='created_orders')
+    visit_records = db.relationship('VisitRecord', backref='order', lazy=True, order_by='VisitRecord.created_at.desc()')
+
+
+class VisitRecord(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), nullable=False)
+    visited_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    is_satisfied = db.Column(db.Boolean, nullable=False)
+    visit_remark = db.Column(db.Text)
+    need_second_visit = db.Column(db.Boolean, default=False)
+    second_visit_reason = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    visitor = db.relationship('User', foreign_keys=[visited_by])
 
 
 REPAIR_TYPES = ['水电维修', '家电维修', '门窗维修', '管道疏通', '墙面维修', '其他']
@@ -264,6 +278,7 @@ def orders():
     status_filter = request.args.get('status', '').strip()
     urgency_filter = request.args.get('urgency', '').strip()
     repair_type_filter = request.args.get('repair_type', '').strip()
+    needs_rework_filter = request.args.get('needs_rework', '').strip()
     query = WorkOrder.query
     if search:
         query = query.filter(
@@ -281,9 +296,12 @@ def orders():
         query = query.filter(WorkOrder.urgency == urgency_filter)
     if repair_type_filter:
         query = query.filter(WorkOrder.repair_type == repair_type_filter)
+    if needs_rework_filter == 'yes':
+        query = query.filter(WorkOrder.needs_rework == True)
     orders = query.order_by(WorkOrder.created_at.desc()).paginate(page=page, per_page=per_page, error_out=False)
     return render_template('orders.html', orders=orders, search=search, status_filter=status_filter,
                            urgency_filter=urgency_filter, repair_type_filter=repair_type_filter,
+                           needs_rework_filter=needs_rework_filter,
                            order_statuses=ORDER_STATUSES, urgency_levels=URGENCY_LEVELS, repair_types=REPAIR_TYPES)
 
 
@@ -432,6 +450,46 @@ def update_order_status(order_id):
     return redirect(url_for('order_detail', order_id=order_id))
 
 
+@app.route('/orders/<int:order_id>/visit', methods=['POST'])
+@login_required
+@role_required(['receptionist', 'supervisor'])
+def add_visit_record(order_id):
+    order = WorkOrder.query.get_or_404(order_id)
+    if order.status != 'completed':
+        flash('只有已完成的工单才能进行回访', 'error')
+        return redirect(url_for('order_detail', order_id=order_id))
+    try:
+        is_satisfied_str = request.form.get('is_satisfied', '').strip()
+        visit_remark = request.form.get('visit_remark', '').strip()
+        need_second_visit_str = request.form.get('need_second_visit', '').strip()
+        second_visit_reason = request.form.get('second_visit_reason', '').strip()
+        if is_satisfied_str not in ['yes', 'no']:
+            flash('请选择居民是否满意', 'error')
+            return redirect(url_for('order_detail', order_id=order_id))
+        is_satisfied = is_satisfied_str == 'yes'
+        need_second_visit = need_second_visit_str == 'yes'
+        if need_second_visit and not second_visit_reason:
+            flash('请填写二次上门原因', 'error')
+            return redirect(url_for('order_detail', order_id=order_id))
+        visit_record = VisitRecord(
+            order_id=order_id,
+            visited_by=session['user_id'],
+            is_satisfied=is_satisfied,
+            visit_remark=visit_remark,
+            need_second_visit=need_second_visit,
+            second_visit_reason=second_visit_reason if need_second_visit else None
+        )
+        db.session.add(visit_record)
+        if need_second_visit:
+            order.needs_rework = True
+        db.session.commit()
+        flash('回访记录已保存', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'保存回访记录失败：{str(e)}', 'error')
+    return redirect(url_for('order_detail', order_id=order_id))
+
+
 @app.route('/statistics')
 @login_required
 def statistics():
@@ -493,6 +551,17 @@ def statistics():
             'created': created_count,
             'completed': completed_count
         })
+    rework_count = WorkOrder.query.filter_by(needs_rework=True).count()
+    visited_orders = WorkOrder.query.filter(WorkOrder.visit_records.any()).all()
+    satisfied_count = 0
+    dissatisfied_count = 0
+    for order in visited_orders:
+        latest_visit = order.visit_records[0] if order.visit_records else None
+        if latest_visit:
+            if latest_visit.is_satisfied:
+                satisfied_count += 1
+            else:
+                dissatisfied_count += 1
     return render_template('statistics.html',
                            total_orders=total_orders,
                            status_counts=status_counts,
@@ -500,6 +569,9 @@ def statistics():
                            tech_today_tasks=tech_today_tasks,
                            average_completion_time=average_completion_time,
                            weekly_data=weekly_data,
+                           rework_count=rework_count,
+                           satisfied_count=satisfied_count,
+                           dissatisfied_count=dissatisfied_count,
                            order_statuses=ORDER_STATUSES)
 
 
@@ -532,6 +604,16 @@ def check_technician_conflict(tech_id):
 def init_database():
     with app.app_context():
         db.create_all()
+        try:
+            from sqlalchemy import text
+            inspector = db.inspect(db.engine)
+            columns = [col['name'] for col in inspector.get_columns('work_order')]
+            if 'needs_rework' not in columns:
+                db.session.execute(text('ALTER TABLE work_order ADD COLUMN needs_rework BOOLEAN DEFAULT 0'))
+                db.session.commit()
+                print('已添加 needs_rework 字段到 work_order 表')
+        except Exception as e:
+            print(f'数据库迁移检查跳过：{str(e)}')
         if not User.query.first():
             users_data = [
                 {'username': 'qiantai', 'password': '123456', 'role': 'receptionist', 'name': '张前台', 'phone': '13800138001'},

@@ -14,6 +14,9 @@
             {% if value == order.urgency %}{{ label }}危{% endif %}
             {% endfor %}
         </span>
+        {% if order.needs_rework %}
+        <span class="badge" style="margin-left: 10px; font-size: 0.9rem; background: #dc3545; color: white;">🔄 需要返修</span>
+        {% endif %}
     </h2>
     <div class="timeline">
         {% set status_order = [
@@ -114,6 +117,39 @@
     </div>
     <div style="background: #d4edda; padding: 15px; border-radius: 6px; margin: 10px 0 20px 0;">
         {{ order.completion_note }}
+    </div>
+    {% endif %}
+
+    {% if order.visit_records %}
+    <div class="detail-item" style="margin-top: 20px;">
+        <span class="detail-label">回访记录：</span>
+    </div>
+    <div style="margin: 10px 0 20px 0;">
+        {% for record in order.visit_records %}
+        <div style="background: #f8f9fa; padding: 15px; border-radius: 6px; margin-bottom: 10px; border-left: 4px solid {{ '#28a745' if record.is_satisfied else '#dc3545' }};">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                <span style="font-weight: 600;">
+                    {% if record.is_satisfied %}😊 居民满意{% else %}😞 居民不满意{% endif %}
+                </span>
+                <span style="color: #999; font-size: 0.85rem;">
+                    {{ record.created_at.strftime('%Y-%m-%d %H:%M') }} · {{ record.visitor.name if record.visitor else '未知' }}
+                </span>
+            </div>
+            {% if record.visit_remark %}
+            <div style="margin-bottom: 8px;">
+                <strong>回访备注：</strong>{{ record.visit_remark }}
+            </div>
+            {% endif %}
+            {% if record.need_second_visit %}
+            <div style="background: #fff3cd; padding: 10px; border-radius: 4px; border-left: 3px solid #ffc107;">
+                <strong>🔄 需要二次上门</strong>
+                {% if record.second_visit_reason %}
+                <div style="margin-top: 5px;">原因：{{ record.second_visit_reason }}</div>
+                {% endif %}
+            </div>
+            {% endif %}
+        </div>
+        {% endfor %}
     </div>
     {% endif %}
 
@@ -241,6 +277,49 @@
 </div>
 {% endif %}
 
+{% if session.get('user_role') in ['receptionist', 'supervisor'] and order.status == 'completed' %}
+<div class="card">
+    <h2 class="card-title">📞 工单回访</h2>
+    <form method="POST" action="{{ url_for('add_visit_record', order_id=order.id) }}">
+        <div class="form-group">
+            <label>居民是否满意 <span class="required">*</span></label>
+            <div style="display: flex; gap: 20px;">
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input type="radio" name="is_satisfied" value="yes" required>
+                    <span style="font-size: 1.1rem;">😊 满意</span>
+                </label>
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input type="radio" name="is_satisfied" value="no" required>
+                    <span style="font-size: 1.1rem;">😞 不满意</span>
+                </label>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>回访备注</label>
+            <textarea name="visit_remark" class="form-control" rows="3" placeholder="请填写回访过程中的备注信息..."></textarea>
+        </div>
+        <div class="form-group">
+            <label>是否需要二次上门</label>
+            <div style="display: flex; gap: 20px;">
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input type="radio" name="need_second_visit" value="no" checked onchange="toggleSecondVisitReason()">
+                    <span>不需要</span>
+                </label>
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input type="radio" name="need_second_visit" value="yes" onchange="toggleSecondVisitReason()">
+                    <span>需要</span>
+                </label>
+            </div>
+        </div>
+        <div class="form-group" id="secondVisitReasonGroup" style="display: none;">
+            <label>二次上门原因 <span class="required">*</span></label>
+            <textarea name="second_visit_reason" class="form-control" rows="3" placeholder="请填写二次上门的原因..."></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary">提交回访记录</button>
+    </form>
+</div>
+{% endif %}
+
 <div style="text-align: center; margin-top: 20px;">
     <a href="{{ url_for('orders') }}" class="btn btn-secondary">返回工单列表</a>
 </div>
@@ -277,6 +356,15 @@ function showWaitModal() {
 }
 function hideWaitModal() {
     document.getElementById('waitModal').style.display = 'none';
+}
+function toggleSecondVisitReason() {
+    const needSecondVisit = document.querySelector('input[name="need_second_visit"]:checked').value;
+    const reasonGroup = document.getElementById('secondVisitReasonGroup');
+    if (needSecondVisit === 'yes') {
+        reasonGroup.style.display = 'block';
+    } else {
+        reasonGroup.style.display = 'none';
+    }
 }
 document.addEventListener('DOMContentLoaded', function() {
     const firstOption = document.querySelector('.technician-option');
