@@ -1,4 +1,6 @@
 import os
+import json
+import uuid
 from datetime import datetime, timedelta
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify
@@ -68,6 +70,67 @@ class VisitRecord(db.Model):
     second_visit_reason = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=datetime.now)
     visitor = db.relationship('User', foreign_keys=[visited_by])
+
+
+class QualityPlan(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), unique=True, nullable=False)
+    description = db.Column(db.Text)
+    visit_rules = db.Column(db.Text)
+    sample_config = db.Column(db.Text)
+    visitor_ids = db.Column(db.Text)
+    checkpoints = db.Column(db.Text)
+    rework_strategy = db.Column(db.Text)
+    created_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+    creator = db.relationship('User', foreign_keys=[created_by])
+    batches = db.relationship('QualityBatch', backref='plan', lazy=True, order_by='QualityBatch.started_at.desc()')
+
+
+class QualityBatch(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    batch_no = db.Column(db.String(50), unique=True, nullable=False)
+    plan_id = db.Column(db.Integer, db.ForeignKey('quality_plan.id'), nullable=False)
+    status = db.Column(db.String(30), default='running')
+    total_count = db.Column(db.Integer, default=0)
+    completed_count = db.Column(db.Integer, default=0)
+    satisfied_count = db.Column(db.Integer, default=0)
+    dissatisfied_count = db.Column(db.Integer, default=0)
+    rework_count = db.Column(db.Integer, default=0)
+    blocked_count = db.Column(db.Integer, default=0)
+    started_at = db.Column(db.DateTime, default=datetime.now)
+    completed_at = db.Column(db.DateTime)
+    created_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    batch_records = db.relationship('BatchVisitRecord', backref='batch', lazy=True, cascade='all, delete-orphan')
+    operation_logs = db.relationship('BatchOperationLog', backref='batch', lazy=True, cascade='all, delete-orphan')
+
+
+class BatchVisitRecord(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.Integer, db.ForeignKey('quality_batch.id'), nullable=False)
+    order_id = db.Column(db.Integer, db.ForeignKey('work_order.id'), nullable=False)
+    assigned_visitor_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    satisfaction = db.Column(db.String(20))
+    rework_decision = db.Column(db.String(20), default='none')
+    blocked_reason = db.Column(db.Text)
+    attachment_summary = db.Column(db.Text)
+    visit_remark = db.Column(db.Text)
+    status = db.Column(db.String(30), default='pending')
+    visited_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    order = db.relationship('WorkOrder', foreign_keys=[order_id])
+    visitor = db.relationship('User', foreign_keys=[assigned_visitor_id])
+
+
+class BatchOperationLog(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.Integer, db.ForeignKey('quality_batch.id'), nullable=False)
+    action = db.Column(db.String(50), nullable=False)
+    detail = db.Column(db.Text)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    operator = db.relationship('User', foreign_keys=[operator_id])
 
 
 REPAIR_TYPES = ['水电维修', '家电维修', '门窗维修', '管道疏通', '墙面维修', '其他']
@@ -601,6 +664,471 @@ def check_technician_conflict(tech_id):
     })
 
 
+def generate_batch_no():
+    now = datetime.now()
+    prefix = now.strftime('QB%Y%m%d')
+    last_batch = QualityBatch.query.filter(QualityBatch.batch_no.like(prefix + '%')).order_by(QualityBatch.batch_no.desc()).first()
+    if last_batch:
+        seq = int(last_batch.batch_no[-4:]) + 1
+    else:
+        seq = 1
+    return f'{prefix}{seq:04d}'
+
+
+def add_batch_log(batch_id, action, detail, operator_id):
+    log = BatchOperationLog(
+        batch_id=batch_id,
+        action=action,
+        detail=detail,
+        operator_id=operator_id
+    )
+    db.session.add(log)
+
+
+def validate_plan_json(plan_data):
+    errors = []
+    required_fields = ['name', 'visit_rules', 'sample_config', 'visitor_ids', 'checkpoints', 'rework_strategy']
+    for field in required_fields:
+        if field not in plan_data or not plan_data[field]:
+            errors.append(f'缺少必填字段: {field}')
+    if 'name' in plan_data and plan_data['name']:
+        existing = QualityPlan.query.filter_by(name=plan_data['name']).first()
+        if existing:
+            errors.append(f'方案名称已存在: {plan_data["name"]}')
+    if 'visitor_ids' in plan_data:
+        try:
+            visitor_id_list = json.loads(plan_data['visitor_ids']) if isinstance(plan_data['visitor_ids'], str) else plan_data['visitor_ids']
+            for vid in visitor_id_list:
+                user = User.query.get(vid)
+                if not user:
+                    errors.append(f'回访人员账号不存在: ID {vid}')
+                elif user.role not in ('receptionist', 'supervisor'):
+                    errors.append(f'账号 {user.name} 不是前台或主管角色，无法作为回访人员')
+        except (json.JSONDecodeError, TypeError):
+            errors.append('visitor_ids 格式错误，应为用户ID列表的JSON')
+    return errors
+
+
+@app.route('/quality/plans')
+@login_required
+@role_required(['receptionist', 'supervisor'])
+def quality_plans():
+    plans = QualityPlan.query.order_by(QualityPlan.updated_at.desc()).all()
+    return render_template('quality_plans.html', plans=plans)
+
+
+@app.route('/quality/plans/create', methods=['GET', 'POST'])
+@login_required
+@role_required(['receptionist', 'supervisor'])
+def create_quality_plan():
+    if request.method == 'POST':
+        try:
+            name = request.form.get('name', '').strip()
+            description = request.form.get('description', '').strip()
+            visit_rules = request.form.get('visit_rules', '').strip()
+            sample_config = request.form.get('sample_config', '').strip()
+            visitor_ids_list = request.form.getlist('visitor_ids')
+            checkpoints = request.form.get('checkpoints', '').strip()
+            rework_strategy = request.form.get('rework_strategy', '').strip()
+            if not name:
+                flash('方案名称不能为空', 'error')
+                visitors = User.query.filter(User.role.in_(['receptionist', 'supervisor'])).all()
+                return render_template('quality_plan_form.html', visitors=visitors)
+            if QualityPlan.query.filter_by(name=name).first():
+                flash('方案名称已存在', 'error')
+                visitors = User.query.filter(User.role.in_(['receptionist', 'supervisor'])).all()
+                return render_template('quality_plan_form.html', visitors=visitors)
+            plan = QualityPlan(
+                name=name,
+                description=description,
+                visit_rules=visit_rules,
+                sample_config=sample_config,
+                visitor_ids=json.dumps([int(v) for v in visitor_ids_list]),
+                checkpoints=checkpoints,
+                rework_strategy=rework_strategy,
+                created_by=session['user_id']
+            )
+            db.session.add(plan)
+            db.session.commit()
+            flash(f'质检方案「{name}」创建成功', 'success')
+            return redirect(url_for('quality_plans'))
+        except Exception as e:
+            db.session.rollback()
+            flash(f'创建方案失败：{str(e)}', 'error')
+    visitors = User.query.filter(User.role.in_(['receptionist', 'supervisor'])).all()
+    return render_template('quality_plan_form.html', visitors=visitors)
+
+
+@app.route('/quality/plans/<int:plan_id>/edit', methods=['GET', 'POST'])
+@login_required
+@role_required(['receptionist', 'supervisor'])
+def edit_quality_plan(plan_id):
+    plan = QualityPlan.query.get_or_404(plan_id)
+    if request.method == 'POST':
+        try:
+            name = request.form.get('name', '').strip()
+            description = request.form.get('description', '').strip()
+            visit_rules = request.form.get('visit_rules', '').strip()
+            sample_config = request.form.get('sample_config', '').strip()
+            visitor_ids_list = request.form.getlist('visitor_ids')
+            checkpoints = request.form.get('checkpoints', '').strip()
+            rework_strategy = request.form.get('rework_strategy', '').strip()
+            if not name:
+                flash('方案名称不能为空', 'error')
+                visitors = User.query.filter(User.role.in_(['receptionist', 'supervisor'])).all()
+                return render_template('quality_plan_form.html', plan=plan, visitors=visitors)
+            existing = QualityPlan.query.filter_by(name=name).first()
+            if existing and existing.id != plan_id:
+                flash('方案名称已存在', 'error')
+                visitors = User.query.filter(User.role.in_(['receptionist', 'supervisor'])).all()
+                return render_template('quality_plan_form.html', plan=plan, visitors=visitors)
+            plan.name = name
+            plan.description = description
+            plan.visit_rules = visit_rules
+            plan.sample_config = sample_config
+            plan.visitor_ids = json.dumps([int(v) for v in visitor_ids_list])
+            plan.checkpoints = checkpoints
+            plan.rework_strategy = rework_strategy
+            db.session.commit()
+            flash(f'质检方案「{name}」更新成功', 'success')
+            return redirect(url_for('quality_plans'))
+        except Exception as e:
+            db.session.rollback()
+            flash(f'更新方案失败：{str(e)}', 'error')
+    visitors = User.query.filter(User.role.in_(['receptionist', 'supervisor'])).all()
+    return render_template('quality_plan_form.html', plan=plan, visitors=visitors)
+
+
+@app.route('/quality/plans/<int:plan_id>/delete', methods=['POST'])
+@login_required
+@role_required(['supervisor'])
+def delete_quality_plan(plan_id):
+    plan = QualityPlan.query.get_or_404(plan_id)
+    if plan.batches:
+        flash('该方案下存在批次，无法删除', 'error')
+        return redirect(url_for('quality_plans'))
+    try:
+        db.session.delete(plan)
+        db.session.commit()
+        flash(f'质检方案「{plan.name}」已删除', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'删除方案失败：{str(e)}', 'error')
+    return redirect(url_for('quality_plans'))
+
+
+@app.route('/quality/plans/<int:plan_id>/export')
+@login_required
+@role_required(['receptionist', 'supervisor'])
+def export_quality_plan(plan_id):
+    plan = QualityPlan.query.get_or_404(plan_id)
+    export_data = {
+        'name': plan.name,
+        'description': plan.description,
+        'visit_rules': plan.visit_rules,
+        'sample_config': plan.sample_config,
+        'visitor_ids': plan.visitor_ids,
+        'checkpoints': plan.checkpoints,
+        'rework_strategy': plan.rework_strategy
+    }
+    from flask import make_response
+    response = make_response(json.dumps(export_data, ensure_ascii=False, indent=2))
+    response.headers['Content-Type'] = 'application/json; charset=utf-8'
+    response.headers['Content-Disposition'] = f'attachment; filename=quality_plan_{plan.name}.json'
+    return response
+
+
+@app.route('/quality/plans/import', methods=['GET', 'POST'])
+@login_required
+@role_required(['receptionist', 'supervisor'])
+def import_quality_plan():
+    if request.method == 'POST':
+        try:
+            plan_json_str = request.form.get('plan_json', '').strip()
+            if not plan_json_str:
+                flash('请粘贴JSON内容', 'error')
+                return render_template('quality_plan_import.html')
+            plan_data = json.loads(plan_json_str)
+            errors = validate_plan_json(plan_data)
+            if errors:
+                for err in errors:
+                    flash(err, 'error')
+                return render_template('quality_plan_import.html')
+            plan = QualityPlan(
+                name=plan_data['name'],
+                description=plan_data.get('description', ''),
+                visit_rules=plan_data['visit_rules'],
+                sample_config=plan_data['sample_config'],
+                visitor_ids=plan_data['visitor_ids'] if isinstance(plan_data['visitor_ids'], str) else json.dumps(plan_data['visitor_ids']),
+                checkpoints=plan_data['checkpoints'],
+                rework_strategy=plan_data['rework_strategy'],
+                created_by=session['user_id']
+            )
+            db.session.add(plan)
+            db.session.commit()
+            flash(f'质检方案「{plan_data["name"]}」导入成功', 'success')
+            return redirect(url_for('quality_plans'))
+        except json.JSONDecodeError:
+            flash('JSON格式错误，请检查输入', 'error')
+        except Exception as e:
+            db.session.rollback()
+            flash(f'导入方案失败：{str(e)}', 'error')
+    return render_template('quality_plan_import.html')
+
+
+@app.route('/quality/batches')
+@login_required
+def quality_batches():
+    user_role = session.get('user_role')
+    user_id = session.get('user_id')
+    if user_role in ('receptionist', 'supervisor'):
+        batches = QualityBatch.query.order_by(QualityBatch.started_at.desc()).all()
+    else:
+        batches = QualityBatch.query.filter(
+            QualityBatch.batch_records.any(BatchVisitRecord.assigned_visitor_id == user_id)
+        ).order_by(QualityBatch.started_at.desc()).all()
+    return render_template('quality_batches.html', batches=batches)
+
+
+@app.route('/quality/batches/<int:batch_id>')
+@login_required
+def quality_batch_detail(batch_id):
+    batch = QualityBatch.query.get_or_404(batch_id)
+    user_role = session.get('user_role')
+    user_id = session.get('user_id')
+    if user_role not in ('receptionist', 'supervisor'):
+        records = BatchVisitRecord.query.filter_by(
+            batch_id=batch_id,
+            assigned_visitor_id=user_id
+        ).all()
+    else:
+        records = batch.batch_records
+    return render_template('quality_batch_detail.html', batch=batch, records=records)
+
+
+@app.route('/quality/plans/<int:plan_id>/start_batch', methods=['POST'])
+@login_required
+@role_required(['receptionist', 'supervisor'])
+def start_quality_batch(plan_id):
+    plan = QualityPlan.query.get_or_404(plan_id)
+    try:
+        completed_orders = WorkOrder.query.filter_by(status='completed').all()
+        if not completed_orders:
+            flash('没有已完成的工单可用于回访批次', 'error')
+            return redirect(url_for('quality_plans'))
+        try:
+            sample_config = json.loads(plan.sample_config) if plan.sample_config else {}
+        except json.JSONDecodeError:
+            sample_config = {}
+        sample_rate = sample_config.get('rate', 1.0)
+        sample_max = sample_config.get('max_count', len(completed_orders))
+        allowed_statuses = sample_config.get('statuses', ['completed'])
+        filtered_orders = [o for o in completed_orders if o.status in allowed_statuses]
+        already_batched_ids = set()
+        active_batches = QualityBatch.query.filter(QualityBatch.status.in_(['running', 'paused'])).all()
+        for ab in active_batches:
+            for r in ab.batch_records:
+                already_batched_ids.add(r.order_id)
+        available_orders = [o for o in filtered_orders if o.id not in already_batched_ids]
+        import random
+        sample_count = min(int(len(available_orders) * sample_rate), sample_max, len(available_orders))
+        sampled_orders = random.sample(available_orders, sample_count) if sample_count > 0 else []
+        if not sampled_orders:
+            flash('没有符合条件的工单可抽检（可能已在其他批次中或状态不符）', 'warning')
+            return redirect(url_for('quality_plans'))
+        batch = QualityBatch(
+            batch_no=generate_batch_no(),
+            plan_id=plan_id,
+            total_count=len(sampled_orders),
+            created_by=session['user_id']
+        )
+        db.session.add(batch)
+        db.session.flush()
+        try:
+            visitor_id_list = json.loads(plan.visitor_ids) if isinstance(plan.visitor_ids, str) else plan.visitor_ids
+        except json.JSONDecodeError:
+            visitor_id_list = []
+        for idx, order in enumerate(sampled_orders):
+            visitor_id = visitor_id_list[idx % len(visitor_id_list)] if visitor_id_list else session['user_id']
+            record = BatchVisitRecord(
+                batch_id=batch.id,
+                order_id=order.id,
+                assigned_visitor_id=visitor_id,
+                status='pending'
+            )
+            db.session.add(record)
+        add_batch_log(batch.id, 'create_batch', f'创建批次，共{len(sampled_orders)}条待回访记录', session['user_id'])
+        db.session.commit()
+        flash(f'回访批次「{batch.batch_no}」已创建，共{len(sampled_orders)}条待回访', 'success')
+        return redirect(url_for('quality_batch_detail', batch_id=batch.id))
+    except Exception as e:
+        db.session.rollback()
+        flash(f'创建批次失败：{str(e)}', 'error')
+        return redirect(url_for('quality_plans'))
+
+
+@app.route('/quality/batches/<int:batch_id>/visit/<int:record_id>', methods=['POST'])
+@login_required
+def submit_batch_visit(batch_id, record_id):
+    batch = QualityBatch.query.get_or_404(batch_id)
+    record = BatchVisitRecord.query.get_or_404(record_id)
+    user_id = session.get('user_id')
+    user_role = session.get('user_role')
+    if user_role not in ('receptionist', 'supervisor') and record.assigned_visitor_id != user_id:
+        return jsonify({'error': '权限不足'}), 403
+    if record.batch_id != batch_id:
+        flash('记录与批次不匹配', 'error')
+        return redirect(url_for('quality_batch_detail', batch_id=batch_id))
+    try:
+        satisfaction = request.form.get('satisfaction', '').strip()
+        rework_decision = request.form.get('rework_decision', 'none').strip()
+        blocked_reason = request.form.get('blocked_reason', '').strip()
+        attachment_summary = request.form.get('attachment_summary', '').strip()
+        visit_remark = request.form.get('visit_remark', '').strip()
+        if satisfaction not in ('satisfied', 'neutral', 'dissatisfied'):
+            flash('请选择满意度', 'error')
+            return redirect(url_for('quality_batch_detail', batch_id=batch_id))
+        if blocked_reason:
+            record.blocked_reason = blocked_reason
+            batch.blocked_count = (batch.blocked_count or 0) + 1
+        record.satisfaction = satisfaction
+        record.rework_decision = rework_decision
+        record.attachment_summary = attachment_summary
+        record.visit_remark = visit_remark
+        record.status = 'completed'
+        record.visited_at = datetime.now()
+        batch.completed_count = (batch.completed_count or 0) + 1
+        if satisfaction == 'satisfied':
+            batch.satisfied_count = (batch.satisfied_count or 0) + 1
+        else:
+            batch.dissatisfied_count = (batch.dissatisfied_count or 0) + 1
+        if rework_decision == 'rework':
+            batch.rework_count = (batch.rework_count or 0) + 1
+            order = WorkOrder.query.get(record.order_id)
+            if order:
+                order.needs_rework = True
+        elif rework_decision == 'no_rework':
+            pass
+        add_batch_log(batch.id, 'submit_visit',
+                      f'回访工单{record.order.order_no}，满意度:{satisfaction}，返修判定:{rework_decision}',
+                      session['user_id'])
+        if batch.completed_count >= batch.total_count:
+            batch.status = 'completed'
+            batch.completed_at = datetime.now()
+            add_batch_log(batch.id, 'batch_complete', '批次全部回访完成', session['user_id'])
+        db.session.commit()
+        flash('回访结果已提交', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'提交回访失败：{str(e)}', 'error')
+    return redirect(url_for('quality_batch_detail', batch_id=batch_id))
+
+
+@app.route('/quality/batches/<int:batch_id>/revoke', methods=['POST'])
+@login_required
+@role_required(['supervisor'])
+def revoke_quality_batch(batch_id):
+    batch = QualityBatch.query.get_or_404(batch_id)
+    if batch.status != 'completed':
+        flash('只能撤销已完成的批次', 'error')
+        return redirect(url_for('quality_batch_detail', batch_id=batch_id))
+    try:
+        for record in batch.batch_records:
+            if record.rework_decision == 'rework':
+                order = WorkOrder.query.get(record.order_id)
+                if order and order.needs_rework:
+                    other_rework = BatchVisitRecord.query.filter(
+                        BatchVisitRecord.order_id == order.id,
+                        BatchVisitRecord.rework_decision == 'rework',
+                        BatchVisitRecord.batch_id != batch_id
+                    ).first()
+                    visit_rework = VisitRecord.query.filter(
+                        VisitRecord.order_id == order.id,
+                        VisitRecord.need_second_visit == True
+                    ).first()
+                    if not other_rework and not visit_rework:
+                        order.needs_rework = False
+        for record in batch.batch_records:
+            if record.status == 'completed':
+                visit_records = VisitRecord.query.filter_by(order_id=record.order_id).all()
+                for vr in visit_records:
+                    if vr.visited_by == record.assigned_visitor_id:
+                        db.session.delete(vr)
+        batch.status = 'revoked'
+        batch.completed_at = None
+        add_batch_log(batch.id, 'revoke', '批次已撤销，返修标记和回访记录已清理', session['user_id'])
+        db.session.commit()
+        flash(f'批次「{batch.batch_no}」已撤销，相关返修标记和回访记录已清理', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'撤销批次失败：{str(e)}', 'error')
+    return redirect(url_for('quality_batch_detail', batch_id=batch_id))
+
+
+@app.route('/quality/batches/<int:batch_id>/recover', methods=['POST'])
+@login_required
+@role_required(['supervisor'])
+def recover_quality_batch(batch_id):
+    batch = QualityBatch.query.get_or_404(batch_id)
+    if batch.status not in ('running', 'paused'):
+        flash('只能恢复进行中或已暂停的批次', 'error')
+        return redirect(url_for('quality_batch_detail', batch_id=batch_id))
+    try:
+        pending_count = BatchVisitRecord.query.filter_by(batch_id=batch_id, status='pending').count()
+        if pending_count == 0:
+            flash('没有待回访的记录需要恢复', 'info')
+            return redirect(url_for('quality_batch_detail', batch_id=batch_id))
+        batch.status = 'running'
+        add_batch_log(batch.id, 'recover', f'批次已恢复，剩余{pending_count}条待回访', session['user_id'])
+        db.session.commit()
+        flash(f'批次「{batch.batch_no}」已恢复执行', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'恢复批次失败：{str(e)}', 'error')
+    return redirect(url_for('quality_batch_detail', batch_id=batch_id))
+
+
+def recover_incomplete_batches():
+    incomplete_batches = QualityBatch.query.filter(QualityBatch.status == 'running').all()
+    for batch in incomplete_batches:
+        batch.status = 'running'
+        add_batch_log(batch.id, 'auto_recover', '服务重启后自动恢复', 1)
+    if incomplete_batches:
+        db.session.commit()
+
+
+@app.route('/api/quality/batches/<int:batch_id>/records')
+@login_required
+def api_batch_records(batch_id):
+    batch = QualityBatch.query.get_or_404(batch_id)
+    user_role = session.get('user_role')
+    user_id = session.get('user_id')
+    if user_role not in ('receptionist', 'supervisor'):
+        records = BatchVisitRecord.query.filter_by(
+            batch_id=batch_id,
+            assigned_visitor_id=user_id
+        ).all()
+    else:
+        records = batch.batch_records
+    result = []
+    for r in records:
+        result.append({
+            'id': r.id,
+            'order_no': r.order.order_no,
+            'contact_name': r.order.contact_name,
+            'contact_phone': r.order.contact_phone,
+            'building': r.order.building,
+            'room_number': r.order.room_number,
+            'visitor_name': r.visitor.name,
+            'satisfaction': r.satisfaction,
+            'rework_decision': r.rework_decision,
+            'blocked_reason': r.blocked_reason,
+            'status': r.status,
+            'visited_at': r.visited_at.strftime('%Y-%m-%d %H:%M') if r.visited_at else None
+        })
+    return jsonify(result)
+
+
 def init_database():
     with app.app_context():
         db.create_all()
@@ -650,6 +1178,7 @@ def init_database():
             print('  维修师傅3：shifu3 / 123456 (技能：全能)')
         else:
             print('数据库已存在，跳过初始化')
+        recover_incomplete_batches()
 
 
 if __name__ == '__main__':

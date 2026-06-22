@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+
+{% block title %}{% if plan %}编辑质检方案{% else %}新建质检方案{% endif %} - 维修回访质检中心{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-title">{% if plan %}✏️ 编辑质检方案{% else %}➕ 新建质检方案{% endif %}</div>
+    <form method="POST">
+        <div class="form-group">
+            <label>方案名称 <span class="required">*</span></label>
+            <input type="text" name="name" class="form-control" value="{{ plan.name if plan else '' }}" required>
+        </div>
+        <div class="form-group">
+            <label>方案描述</label>
+            <textarea name="description" class="form-control">{{ plan.description if plan else '' }}</textarea>
+        </div>
+        <div class="form-group">
+            <label>回访规则 <span class="required">*</span></label>
+            <textarea name="visit_rules" class="form-control" placeholder="如: 完工后3天内必须回访,回访方式为电话回访">{% if plan %}{{ plan.visit_rules or '' }}{% endif %}</textarea>
+        </div>
+        <div class="form-group">
+            <label>抽检样本配置 (JSON) <span class="required">*</span></label>
+            <textarea name="sample_config" class="form-control" placeholder='{"rate": 0.5, "max_count": 20, "statuses": ["completed"]}'>{% if plan %}{{ plan.sample_config or '' }}{% endif %}</textarea>
+            <small style="color:#999;">rate=抽检比例(0~1), max_count=最大抽检数, statuses=允许抽检的工单状态</small>
+        </div>
+        <div class="form-group">
+            <label>回访人员 <span class="required">*</span></label>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;">
+                {% for v in visitors %}
+                <label style="display:flex;align-items:center;gap:5px;padding:8px 12px;border:1px solid #ddd;border-radius:6px;cursor:pointer;">
+                    <input type="checkbox" name="visitor_ids" value="{{ v.id }}"
+                        {% if plan %}
+                            {% set vid_list = plan.visitor_ids %}
+                            {% if vid_list and v.id|string in vid_list %}
+                            checked
+                            {% endif %}
+                        {% endif %}
+                    >
+                    <span>{{ v.name }}</span>
+                    <span class="badge {% if v.role == 'supervisor' %}badge-in_progress{% else %}badge-assigned{% endif %}" style="font-size:0.75rem;">
+                        {% if v.role == 'supervisor' %}主管{% else %}前台{% endif %}
+                    </span>
+                </label>
+                {% endfor %}
+            </div>
+        </div>
+        <div class="form-group">
+            <label>质检检查点 <span class="required">*</span></label>
+            <textarea name="checkpoints" class="form-control" placeholder="如: 维修是否彻底,居民是否满意,是否需要返修">{% if plan %}{{ plan.checkpoints or '' }}{% endif %}</textarea>
+        </div>
+        <div class="form-group">
+            <label>返修处理策略 <span class="required">*</span></label>
+            <textarea name="rework_strategy" class="form-control" placeholder="如: 不满意自动标记返修,返修工单优先级为高">{% if plan %}{{ plan.rework_strategy or '' }}{% endif %}</textarea>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:20px;">
+            <button type="submit" class="btn btn-primary">{% if plan %}保存修改{% else %}创建方案{% endif %}</button>
+            <a href="{{ url_for('quality_plans') }}" class="btn btn-secondary">取消</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

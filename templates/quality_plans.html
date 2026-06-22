@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block title %}质检方案列表 - 维修回访质检中心{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>📋 质检方案列表</span>
+        <div style="display:flex;gap:10px;">
+            <a href="{{ url_for('import_quality_plan') }}" class="btn btn-warning btn-sm">导入方案</a>
+            <a href="{{ url_for('create_quality_plan') }}" class="btn btn-primary btn-sm">新建方案</a>
+        </div>
+    </div>
+    {% if plans %}
+    <table>
+        <thead>
+            <tr>
+                <th>方案名称</th>
+                <th>描述</th>
+                <th>创建人</th>
+                <th>更新时间</th>
+                <th>批次数</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for plan in plans %}
+            <tr>
+                <td><strong>{{ plan.name }}</strong></td>
+                <td>{{ plan.description or '-' }}</td>
+                <td>{{ plan.creator.name }}</td>
+                <td>{{ plan.updated_at.strftime('%Y-%m-%d %H:%M') if plan.updated_at else '-' }}</td>
+                <td>{{ plan.batches|length }}</td>
+                <td>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        <a href="{{ url_for('edit_quality_plan', plan_id=plan.id) }}" class="btn btn-primary btn-sm">编辑</a>
+                        <a href="{{ url_for('export_quality_plan', plan_id=plan.id) }}" class="btn btn-success btn-sm">导出</a>
+                        <form method="POST" action="{{ url_for('start_quality_batch', plan_id=plan.id) }}" style="display:inline;">
+                            <button type="submit" class="btn btn-warning btn-sm">启动批次</button>
+                        </form>
+                        {% if session.get('user_role') == 'supervisor' %}
+                        <form method="POST" action="{{ url_for('delete_quality_plan', plan_id=plan.id) }}" style="display:inline;" onsubmit="return confirm('确定要删除此方案吗？');">
+                            <button type="submit" class="btn btn-danger btn-sm">删除</button>
+                        </form>
+                        {% endif %}
+                    </div>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p style="text-align:center;color:#999;padding:30px;">暂无质检方案，点击"新建方案"开始创建</p>
+    {% endif %}
+</div>
+{% endblock %}

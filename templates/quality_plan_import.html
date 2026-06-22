@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}导入质检方案 - 维修回访质检中心{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-title">📥 导入质检方案</div>
+    <form method="POST">
+        <div class="form-group">
+            <label>粘贴方案JSON <span class="required">*</span></label>
+            <textarea name="plan_json" class="form-control" rows="15" placeholder='{
+  "name": "方案名称",
+  "description": "描述",
+  "visit_rules": "回访规则",
+  "sample_config": "{\"rate\": 0.5, \"max_count\": 20, \"statuses\": [\"completed\"]}",
+  "visitor_ids": "[1, 2]",
+  "checkpoints": "质检检查点",
+  "rework_strategy": "返修处理策略"
+}'></textarea>
+            <small style="color:#999;">导入时会检查：重名、缺字段、已失效账号、重复抽检和不符合状态的工单</small>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:20px;">
+            <button type="submit" class="btn btn-primary">导入</button>
+            <a href="{{ url_for('quality_plans') }}" class="btn btn-secondary">取消</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

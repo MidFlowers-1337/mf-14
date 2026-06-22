@@ -1,0 +1,275 @@
+{% extends "base.html" %}
+
+{% block title %}批次详情 {{ batch.batch_no }} - 维修回访质检中心{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>🔍 批次详情 - {{ batch.batch_no }}</span>
+        <div style="display:flex;gap:10px;">
+            {% if batch.status in ('running', 'paused') and session.get('user_role') == 'supervisor' %}
+            <form method="POST" action="{{ url_for('recover_quality_batch', batch_id=batch.id) }}" style="display:inline;">
+                <button type="submit" class="btn btn-warning btn-sm">🔄 恢复执行</button>
+            </form>
+            {% endif %}
+            {% if batch.status == 'completed' and session.get('user_role') == 'supervisor' %}
+            <form method="POST" action="{{ url_for('revoke_quality_batch', batch_id=batch.id) }}" style="display:inline;" onsubmit="return confirm('撤销将清理本次生成的返修标记和回访记录，确定继续？');">
+                <button type="submit" class="btn btn-danger btn-sm">❌ 撤销批次</button>
+            </form>
+            {% endif %}
+            <a href="{{ url_for('quality_batches') }}" class="btn btn-secondary btn-sm">返回列表</a>
+        </div>
+    </div>
+    <div class="detail-grid" style="margin-bottom:20px;">
+        <div class="detail-item">
+            <span class="detail-label">关联方案:</span>
+            <span class="detail-value">{{ batch.plan.name }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">批次状态:</span>
+            <span class="detail-value">
+                {% if batch.status == 'running' %}
+                <span class="badge badge-in_progress">进行中</span>
+                {% elif batch.status == 'completed' %}
+                <span class="badge badge-completed">已完成</span>
+                {% elif batch.status == 'paused' %}
+                <span class="badge badge-waiting_confirmation">已暂停</span>
+                {% elif batch.status == 'revoked' %}
+                <span class="badge badge-cancelled">已撤销</span>
+                {% endif %}
+            </span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">总记录数:</span>
+            <span class="detail-value">{{ batch.total_count }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">已完成:</span>
+            <span class="detail-value">{{ batch.completed_count or 0 }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">满意数:</span>
+            <span class="detail-value" style="color:#28a745;">{{ batch.satisfied_count or 0 }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">不满意数:</span>
+            <span class="detail-value" style="color:#dc3545;">{{ batch.dissatisfied_count or 0 }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">返修数:</span>
+            <span class="detail-value">{{ batch.rework_count or 0 }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">被拦数:</span>
+            <span class="detail-value">{{ batch.blocked_count or 0 }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">启动时间:</span>
+            <span class="detail-value">{{ batch.started_at.strftime('%Y-%m-%d %H:%M') if batch.started_at else '-' }}</span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">完成时间:</span>
+            <span class="detail-value">{{ batch.completed_at.strftime('%Y-%m-%d %H:%M') if batch.completed_at else '-' }}</span>
+        </div>
+    </div>
+    <div style="background:#f0f3ff;border-radius:8px;height:8px;margin-bottom:20px;overflow:hidden;">
+        {% set pct = (batch.completed_count or 0) * 100 // batch.total_count if batch.total_count > 0 else 0 %}
+        <div style="width:{{ pct }}%;height:100%;background:linear-gradient(135deg,#667eea,#764ba2);border-radius:8px;transition:width 0.3s;"></div>
+    </div>
+    <p style="text-align:center;color:#666;font-size:0.9rem;margin-bottom:20px;">完成进度: {{ pct }}%</p>
+</div>
+
+<div class="card">
+    <div class="card-title">📝 回访记录</div>
+    {% if records %}
+    <table>
+        <thead>
+            <tr>
+                <th>工单号</th>
+                <th>居民</th>
+                <th>楼栋/房间</th>
+                <th>回访人</th>
+                <th>满意度</th>
+                <th>返修判定</th>
+                <th>被拦原因</th>
+                <th>状态</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in records %}
+            <tr>
+                <td>{{ r.order.order_no }}</td>
+                <td>{{ r.order.contact_name }}</td>
+                <td>{{ r.order.building }}栋{{ r.order.room_number }}室</td>
+                <td>{{ r.visitor.name }}</td>
+                <td>
+                    {% if r.satisfaction == 'satisfied' %}
+                    <span style="color:#28a745;">满意</span>
+                    {% elif r.satisfaction == 'neutral' %}
+                    <span style="color:#ffc107;">一般</span>
+                    {% elif r.satisfaction == 'dissatisfied' %}
+                    <span style="color:#dc3545;">不满意</span>
+                    {% else %}
+                    -
+                    {% endif %}
+                </td>
+                <td>
+                    {% if r.rework_decision == 'rework' %}
+                    <span class="badge badge-urgent">需返修</span>
+                    {% elif r.rework_decision == 'no_rework' %}
+                    <span class="badge badge-completed">无需返修</span>
+                    {% else %}
+                    -
+                    {% endif %}
+                </td>
+                <td>{{ r.blocked_reason or '-' }}</td>
+                <td>
+                    {% if r.status == 'pending' %}
+                    <span class="badge badge-pending">待回访</span>
+                    {% elif r.status == 'completed' %}
+                    <span class="badge badge-completed">已完成</span>
+                    {% endif %}
+                </td>
+                <td>
+                    {% if r.status == 'pending' %}
+                    {% if session.get('user_role') in ('receptionist', 'supervisor') or r.assigned_visitor_id == session.get('user_id') %}
+                    <button type="button" class="btn btn-primary btn-sm" onclick="openVisitModal({{ r.id }}, {{ batch.id }}, '{{ r.order.order_no }}', '{{ r.order.contact_name }}')">填写回访</button>
+                    {% endif %}
+                    {% else %}
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="viewVisitDetail({{ r.id }})">查看</button>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p style="text-align:center;color:#999;padding:20px;">暂无回访记录</p>
+    {% endif %}
+</div>
+
+{% if batch.operation_logs %}
+<div class="card">
+    <div class="card-title">📜 操作日志</div>
+    <table>
+        <thead>
+            <tr>
+                <th>时间</th>
+                <th>操作</th>
+                <th>详情</th>
+                <th>操作人</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for log in batch.operation_logs %}
+            <tr>
+                <td>{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                <td>{{ log.action }}</td>
+                <td>{{ log.detail or '-' }}</td>
+                <td>{{ log.operator.name }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<div id="visitModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:1000;justify-content:center;align-items:center;">
+    <div style="background:white;border-radius:12px;padding:30px;width:500px;max-width:90%;max-height:80vh;overflow-y:auto;">
+        <h3 style="margin-bottom:20px;">📝 回访记录 - <span id="modalOrderNo"></span></h3>
+        <p style="margin-bottom:15px;color:#666;">居民: <span id="modalContactName"></span></p>
+        <form id="visitForm" method="POST">
+            <div class="form-group">
+                <label>满意度 <span class="required">*</span></label>
+                <select name="satisfaction" class="form-control" required>
+                    <option value="">请选择</option>
+                    <option value="satisfied">满意</option>
+                    <option value="neutral">一般</option>
+                    <option value="dissatisfied">不满意</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>返修判定</label>
+                <select name="rework_decision" class="form-control">
+                    <option value="none">不判定</option>
+                    <option value="rework">需返修</option>
+                    <option value="no_rework">无需返修</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>被拦原因</label>
+                <input type="text" name="blocked_reason" class="form-control" placeholder="如工单状态异常等">
+            </div>
+            <div class="form-group">
+                <label>附件/截图摘要</label>
+                <textarea name="attachment_summary" class="form-control" placeholder="描述附件或截图内容"></textarea>
+            </div>
+            <div class="form-group">
+                <label>回访备注</label>
+                <textarea name="visit_remark" class="form-control" placeholder="回访情况说明"></textarea>
+            </div>
+            <div style="display:flex;gap:10px;">
+                <button type="submit" class="btn btn-primary">提交</button>
+                <button type="button" class="btn btn-secondary" onclick="closeVisitModal()">取消</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div id="viewModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:1000;justify-content:center;align-items:center;">
+    <div style="background:white;border-radius:12px;padding:30px;width:500px;max-width:90%;max-height:80vh;overflow-y:auto;">
+        <h3 style="margin-bottom:20px;">📋 回访详情</h3>
+        <div id="viewContent"></div>
+        <div style="margin-top:20px;">
+            <button type="button" class="btn btn-secondary" onclick="closeViewModal()">关闭</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function openVisitModal(recordId, batchId, orderNo, contactName) {
+    document.getElementById('visitModal').style.display = 'flex';
+    document.getElementById('modalOrderNo').textContent = orderNo;
+    document.getElementById('modalContactName').textContent = contactName;
+    document.getElementById('visitForm').action = '/quality/batches/' + batchId + '/visit/' + recordId;
+}
+
+function closeVisitModal() {
+    document.getElementById('visitModal').style.display = 'none';
+    document.getElementById('visitForm').reset();
+}
+
+function viewVisitDetail(recordId) {
+    fetch('/api/quality/batches/{{ batch.id }}/records')
+        .then(r => r.json())
+        .then(data => {
+            var r = data.find(function(x) { return x.id === recordId; });
+            if (!r) return;
+            var html = '<div class="detail-grid">';
+            html += '<div class="detail-item"><span class="detail-label">工单号:</span><span class="detail-value">' + r.order_no + '</span></div>';
+            html += '<div class="detail-item"><span class="detail-label">居民:</span><span class="detail-value">' + r.contact_name + '</span></div>';
+            html += '<div class="detail-item"><span class="detail-label">满意度:</span><span class="detail-value">' + (r.satisfaction === 'satisfied' ? '满意' : r.satisfaction === 'neutral' ? '一般' : r.satisfaction === 'dissatisfied' ? '不满意' : '-') + '</span></div>';
+            html += '<div class="detail-item"><span class="detail-label">返修判定:</span><span class="detail-value">' + (r.rework_decision === 'rework' ? '需返修' : r.rework_decision === 'no_rework' ? '无需返修' : '-') + '</span></div>';
+            html += '<div class="detail-item"><span class="detail-label">被拦原因:</span><span class="detail-value">' + (r.blocked_reason || '-') + '</span></div>';
+            html += '<div class="detail-item"><span class="detail-label">回访时间:</span><span class="detail-value">' + (r.visited_at || '-') + '</span></div>';
+            html += '</div>';
+            document.getElementById('viewContent').innerHTML = html;
+            document.getElementById('viewModal').style.display = 'flex';
+        });
+}
+
+function closeViewModal() {
+    document.getElementById('viewModal').style.display = 'none';
+}
+
+document.getElementById('visitModal').addEventListener('click', function(e) {
+    if (e.target === this) closeVisitModal();
+});
+document.getElementById('viewModal').addEventListener('click', function(e) {
+    if (e.target === this) closeViewModal();
+});
+</script>
+{% endblock %}

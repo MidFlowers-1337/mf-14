@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block title %}回访批次列表 - 维修回访质检中心{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>📊 回访批次列表</span>
+        <a href="{{ url_for('quality_plans') }}" class="btn btn-primary btn-sm">管理方案</a>
+    </div>
+    {% if batches %}
+    <table>
+        <thead>
+            <tr>
+                <th>批次编号</th>
+                <th>关联方案</th>
+                <th>状态</th>
+                <th>总数/已完成</th>
+                <th>满意/不满意</th>
+                <th>返修数</th>
+                <th>启动时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for batch in batches %}
+            <tr>
+                <td><strong>{{ batch.batch_no }}</strong></td>
+                <td>{{ batch.plan.name }}</td>
+                <td>
+                    {% if batch.status == 'running' %}
+                    <span class="badge badge-in_progress">进行中</span>
+                    {% elif batch.status == 'completed' %}
+                    <span class="badge badge-completed">已完成</span>
+                    {% elif batch.status == 'paused' %}
+                    <span class="badge badge-waiting_confirmation">已暂停</span>
+                    {% elif batch.status == 'revoked' %}
+                    <span class="badge badge-cancelled">已撤销</span>
+                    {% endif %}
+                </td>
+                <td>{{ batch.completed_count or 0 }}/{{ batch.total_count }}</td>
+                <td>
+                    <span style="color:#28a745;">{{ batch.satisfied_count or 0 }}</span> /
+                    <span style="color:#dc3545;">{{ batch.dissatisfied_count or 0 }}</span>
+                </td>
+                <td>{{ batch.rework_count or 0 }}</td>
+                <td>{{ batch.started_at.strftime('%Y-%m-%d %H:%M') if batch.started_at else '-' }}</td>
+                <td>
+                    <a href="{{ url_for('quality_batch_detail', batch_id=batch.id) }}" class="btn btn-primary btn-sm">详情</a>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p style="text-align:center;color:#999;padding:30px;">暂无回访批次，请先创建质检方案并启动批次</p>
+    {% endif %}
+</div>
+{% endblock %}
